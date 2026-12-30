@@ -1,0 +1,206 @@
+import { FileView, TFile, WorkspaceLeaf } from 'obsidian';
+import { PAGETINT_RUNTIME_SOURCE } from './generated-runtime';
+import { getMessages } from './i18n';
+import type PageTintPlugin from './main';
+import {
+  ENABLED_KEY,
+  NOTE_PREFIX,
+  VIEW_TYPE_PAGETINT_HTML,
+  encodeVaultUrl,
+  isValidNoteRecord,
+  resolveRelativeVaultPath,
+} from './utils';
+
+export class PageTintHtmlView extends FileView {
+  private readonly plugin: PageTintPlugin;
+  private iframeEl: HTMLIFrameElement | null = null;
+  private pathEl: HTMLSpanElement | null = null;
+  private statPillEl: HTMLSpanElement | null = null;
+  private toggleBtnEl: HTMLButtonElement | null = null;
+  private unsubscribeStorage: (() => void) | null = null;
+  private readonly blobUrls = new Set<string>();
+
+  constructor(leaf: WorkspaceLeaf, plugin: PageTintPlugin) {
+    super(leaf);
+    this.plugin = plugin;
+  }
+
+  getViewType(): string {
+    return VIEW_TYPE_PAGETINT_HTML;
+  }
+
+  getDisplayText(): string {
+    return this.file ? this.file.basename : getMessages().viewTitleFallback;
+  }
+
+  getIcon(): string {
+    return 'highlighter';
+  }
+
+  canAcceptExtension(extension: string): boolean {
+    return extension === 'html' || extension === 'htm';
+  }
+
+  async onOpen(): Promise<void> {
+    const msg = getMessages();
+    this.contentEl.empty();
+    this.contentEl.addClass('pagetint-view-container');
+
+    if (this.plugin.settings.showToolbarBar) {
+      const bar = this.contentEl.createDiv({ cls: 'pagetint-view-bar' });
+      const meta = bar.createDiv({ cls: 'pagetint-view-meta' });
+      this.pathEl = meta.createSpan({ cls: 'pagetint-view-path', text: '' });
+      this.statPillEl = meta.createSpan({ cls: 'pagetint-view-pill', text: msg.pillMarks(0, 0, false) });
+
+      const actions = bar.createDiv({ cls: 'pagetint-view-actions' });
+      this.toggleBtnEl = actions.createEl('button', { text: msg.btnPause });
+      this.toggleBtnEl.addEventListener('click', () => {
+        void this.plugin.toggleGlobalEnabled();
+      });
+
+      const reloadBtn = actions.createEl('button', { text: msg.btnReload });
+      reloadBtn.addEventListener('click', () => {
+        if (this.file) this.loadHtmlFile(this.file);
+      });
+
+      const extBtn = actions.createEl('button', { text: msg.btnOpenExternal });
+      extBtn.addEventListener('click', () => {
+        const appWithExt = this.app as unknown as { openWithDefaultApp?: (path: string) => void };
+        if (this.file && typeof appWithExt.openWithDefaultApp === 'function') {
+          appWithExt.openWithDefaultApp(this.file.path);
+        }
+      });
+    }
+
+    this.iframeEl = this.contentEl.createEl('iframe', { cls: 'pagetint-view-iframe' });
+    this.iframeEl.addEventListener('load', () => this.handleIframeLoad());
+
+    this.unsubscribeStorage = this.plugin.subscribeStorage(() => this.refreshHeaderStats());
+    this.refreshHeaderStats();
+  }
+
+  async onLoadFile(file: TFile): Promise<void> {
+    await super.onLoadFile(file);
+    this.loadHtmlFile(file);
+  }
+
+  private loadHtmlFile(file: TFile): void {
+    if (!this.iframeEl) return;
+    this.revokeBlobUrls();
+    if (this.pathEl) this.pathEl.setText(file.path);
+    this.iframeEl.setAttribute('data-pagetint-file-path', file.path);
+    const resourceUrl = this.app.vault.adapter.getResourcePath(file.path);
+    this.iframeEl.setAttribute('src', resourceUrl);
+    this.refreshHeaderStats();
+  }
+
+  private handleIframeLoad(): void {
+    if (!this.iframeEl || !this.file) return;
+    let doc: Document | null = null;
+    let win: Window | null = null;
+    try {
+      doc = this.iframeEl.contentDocument;
+      win = this.iframeEl.contentWindow;
+    } catch {
+      return;
+    }
+    if (!doc || !win) return;
+
+    if (!win.__VAULT_PAGETINT_LOADED__) {
+      const blob = new Blob([PAGETINT_RUNTIME_SOURCE], { type: 'text/javascript;charset=utf-8' });
+      const blobUrl = URL.createObjectURL(blob);
+      this.blobUrls.add(blobUrl);
+      const script = doc.createElement('script');
+      script.src = blobUrl;
+      script.addEventListener('load', () => {
+        URL.revokeObjectURL(blobUrl);
+        this.blobUrls.delete(blobUrl);
+      });
+      (doc.head || doc.documentElement).appendChild(script);
+    }
+
+    const currentFilePath = this.file.path;
+    doc.addEventListener('click', event => {
+      const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
+      if (!target) return;
+      const href = (target.getAttribute('href') || '').trim();
+      if (!href || href.startsWith('#') || href.startsWith('javascript:')) return;
+
+      if (/^obsidian:\/\//i.test(href)) {
+        event.preventDefault();
+        try {
+          const parsed = new URL(href);
+          const fileParam = parsed.searchParams.get('file');
+          if (fileParam) {
+            void this.app.workspace.openLinkText(fileParam, currentFilePath, false);
+            return;
+          }
+        } catch {
+          // Fall back to default protocol handler.
+        }
+        window.open(href);
+        return;
+      }
+
+      if (/^https?:\/\//i.test(href)) {
+        event.preventDefault();
+        window.open(href, '_blank', 'noopener,noreferrer');
+        return;
+      }
+
+      if (/\.html?(?:[?#].*)?$/i.test(href)) {
+        const targetPath = resolveRelativeVaultPath(currentFilePath, href);
+        const abstractFile = this.app.vault.getAbstractFileByPath(targetPath);
+        if (abstractFile instanceof TFile) {
+          event.preventDefault();
+          void this.leaf.openFile(abstractFile);
+        }
+      }
+    });
+
+    this.refreshHeaderStats();
+  }
+
+  private refreshHeaderStats(): void {
+    if (!this.file) return;
+    const msg = getMessages();
+    const pageUrl = encodeVaultUrl(this.file.path);
+    const records = this.plugin.records;
+    const enabled = records[ENABLED_KEY] !== false;
+    let marks = 0;
+    let comments = 0;
+    for (const [key, val] of Object.entries(records)) {
+      if (!key.startsWith(NOTE_PREFIX) || !isValidNoteRecord(val)) continue;
+      if (val.url === pageUrl) {
+        marks++;
+        if (val.note.trim()) comments++;
+      }
+    }
+    if (this.statPillEl) {
+      this.statPillEl.setText(msg.pillMarks(marks, comments, !enabled));
+    }
+    if (this.toggleBtnEl) {
+      this.toggleBtnEl.setText(enabled ? msg.btnPause : msg.btnResume);
+    }
+  }
+
+  private revokeBlobUrls(): void {
+    for (const url of this.blobUrls) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // Ignore already-revoked URLs.
+      }
+    }
+    this.blobUrls.clear();
+  }
+
+  async onClose(): Promise<void> {
+    if (this.unsubscribeStorage) {
+      this.unsubscribeStorage();
+      this.unsubscribeStorage = null;
+    }
+    this.revokeBlobUrls();
+    this.iframeEl = null;
+  }
+}

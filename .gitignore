@@ -1,0 +1,13 @@
+# Dependencies
+node_modules/
+
+# Build artifacts (uploaded automatically by GitHub Release workflow)
+main.js
+src/generated-runtime.ts
+dist/
+
+# OS & editor noise
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
