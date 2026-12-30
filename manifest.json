@@ -1,9 +1,9 @@
 {
   "id": "pagetint",
-  "name": "PageTint",
+  "name": "PageTint: HTML Viewer & Highlighter",
   "version": "0.1.0",
   "minAppVersion": "1.4.0",
-  "description": "Highlight, style, and annotate local HTML files with Markdown and TeX comments directly inside Obsidian.",
+  "description": "Read, highlight, and annotate local HTML files with colors, styles, and Markdown/TeX comments, then export back to Markdown offline.",
   "author": "SWAlbert-0",
   "authorUrl": "https://github.com/SWAlbert-0",
   "isDesktopOnly": true

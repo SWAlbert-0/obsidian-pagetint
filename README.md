@@ -1,6 +1,6 @@
-# PageTint for Obsidian
+# PageTint: HTML Viewer & Highlighter
 
-Highlight, style, and annotate local `.html` / `.htm` files with Markdown and TeX comments directly inside Obsidian — 100% offline, with annotations saved directly into your vault.
+Read, highlight, and annotate local `.html` / `.htm` files with colors, styles, and Markdown/TeX comments directly inside Obsidian — 100% offline, with annotations saved directly into your vault.
 
 > 中文简介：在 Obsidian 内直接阅读并划词高亮、改色、加粗、下划线本地 HTML 笔记，支持撰写带 Markdown 代码块与 KaTeX 公式的批注，数据直接落盘持久化在库内，支持导出带批注的 Markdown 与跨端 JSON 备份。
 

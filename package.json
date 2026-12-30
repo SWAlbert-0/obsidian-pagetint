@@ -1,7 +1,7 @@
 {
   "name": "obsidian-pagetint",
   "version": "0.1.0",
-  "description": "Highlight, style, and annotate local HTML files with Markdown and TeX comments directly inside Obsidian.",
+  "description": "Read, highlight, and annotate local HTML files with colors, styles, and Markdown/TeX comments, then export back to Markdown offline.",
   "main": "main.js",
   "license": "MIT",
   "author": "SWAlbert-0",
