@@ -1,4 +1,4 @@
-# PageTint: HTML Viewer & Highlighter
+# PageTint - HTML Viewer and Highlighter
 
 Read, highlight, and annotate local `.html` / `.htm` files with colors, styles, and Markdown/TeX comments directly inside Obsidian — 100% offline, with annotations saved directly into your vault.
 

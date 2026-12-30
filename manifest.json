@@ -1,6 +1,6 @@
 {
   "id": "pagetint",
-  "name": "PageTint: HTML Viewer & Highlighter",
+  "name": "PageTint - HTML Viewer and Highlighter",
   "version": "0.1.0",
   "minAppVersion": "1.4.0",
   "description": "Read, highlight, and annotate local HTML files with colors, styles, and Markdown/TeX comments, then export back to Markdown offline.",
