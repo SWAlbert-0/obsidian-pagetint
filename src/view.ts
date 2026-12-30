@@ -1,4 +1,4 @@
-import { FileView, TFile, WorkspaceLeaf } from 'obsidian';
+import { App, FileView, TFile, WorkspaceLeaf } from 'obsidian';
 import { PAGETINT_RUNTIME_SOURCE } from './generated-runtime';
 import { getMessages } from './i18n';
 import type PageTintPlugin from './main';
@@ -11,6 +11,40 @@ import {
   resolveRelativeVaultPath,
 } from './utils';
 
+function isRelativeAssetUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('#') || trimmed.startsWith('//')) return false;
+  return !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function prepareHtmlForSrcdoc(rawHtml: string, filePath: string, app: App): string {
+  // Remove any external vault-pagetint.js tag so the plugin injects its own authoritative runtime cleanly.
+  let html = rawHtml.replace(
+    /<script\b[^>]*\bsrc\s*=\s*["'][^"']*vault-pagetint\.js(?:\?[^"']*)?["'][^>]*>\s*<\/script>/gi,
+    ''
+  );
+
+  // Rewrite relative asset attributes (img/source/video/audio/link/script) to official Obsidian resource URLs.
+  html = html.replace(
+    /(<(?:img|source|video|audio|link|script|iframe|object|embed)\b[^>]*?\b(?:src|href|poster)\s*=\s*)(["'])([^"']+)\2/gi,
+    (fullMatch, prefix: string, quote: string, rawVal: string) => {
+      if (!isRelativeAssetUrl(rawVal)) return fullMatch;
+      const targetPath = resolveRelativeVaultPath(filePath, rawVal);
+      const targetFile = app.vault.getAbstractFileByPath(targetPath);
+      if (!(targetFile instanceof TFile)) return fullMatch;
+      const resolvedUrl = app.vault.adapter.getResourcePath(targetFile.path);
+      return `${prefix}${quote}${escapeHtmlAttr(resolvedUrl)}${quote}`;
+    }
+  );
+
+  return html;
+}
+
 export class PageTintHtmlView extends FileView {
   private readonly plugin: PageTintPlugin;
   private iframeEl: HTMLIFrameElement | null = null;
@@ -19,6 +53,7 @@ export class PageTintHtmlView extends FileView {
   private toggleBtnEl: HTMLButtonElement | null = null;
   private unsubscribeStorage: (() => void) | null = null;
   private readonly blobUrls = new Set<string>();
+  private loadSeq = 0;
 
   constructor(leaf: WorkspaceLeaf, plugin: PageTintPlugin) {
     super(leaf);
@@ -60,7 +95,7 @@ export class PageTintHtmlView extends FileView {
 
       const reloadBtn = actions.createEl('button', { text: msg.btnReload });
       reloadBtn.addEventListener('click', () => {
-        if (this.file) this.loadHtmlFile(this.file);
+        if (this.file) void this.loadHtmlFile(this.file);
       });
 
       const extBtn = actions.createEl('button', { text: msg.btnOpenExternal });
@@ -81,16 +116,20 @@ export class PageTintHtmlView extends FileView {
 
   async onLoadFile(file: TFile): Promise<void> {
     await super.onLoadFile(file);
-    this.loadHtmlFile(file);
+    await this.loadHtmlFile(file);
   }
 
-  private loadHtmlFile(file: TFile): void {
+  private async loadHtmlFile(file: TFile): Promise<void> {
     if (!this.iframeEl) return;
+    const seq = ++this.loadSeq;
     this.revokeBlobUrls();
     if (this.pathEl) this.pathEl.setText(file.path);
     this.iframeEl.setAttribute('data-pagetint-file-path', file.path);
-    const resourceUrl = this.app.vault.adapter.getResourcePath(file.path);
-    this.iframeEl.setAttribute('src', resourceUrl);
+
+    const rawHtml = await this.app.vault.read(file);
+    if (seq !== this.loadSeq || !this.iframeEl) return;
+
+    this.iframeEl.srcdoc = prepareHtmlForSrcdoc(rawHtml, file.path, this.app);
     this.refreshHeaderStats();
   }
 
@@ -124,7 +163,24 @@ export class PageTintHtmlView extends FileView {
       const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
       if (!target) return;
       const href = (target.getAttribute('href') || '').trim();
-      if (!href || href.startsWith('#') || href.startsWith('javascript:')) return;
+      if (!href || href.startsWith('javascript:')) return;
+
+      if (href.startsWith('#')) {
+        let rawId = href.slice(1);
+        try {
+          rawId = decodeURIComponent(rawId);
+        } catch {
+          // Keep raw fragment if not valid percent encoding.
+        }
+        const anchorEl = rawId
+          ? doc?.getElementById(rawId) || doc?.querySelector(`[name="${rawId.replace(/"/g, '\\"')}"]`)
+          : doc?.documentElement;
+        if (anchorEl) {
+          event.preventDefault();
+          anchorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        return;
+      }
 
       if (/^obsidian:\/\//i.test(href)) {
         event.preventDefault();
@@ -196,6 +252,7 @@ export class PageTintHtmlView extends FileView {
   }
 
   async onClose(): Promise<void> {
+    this.loadSeq++;
     if (this.unsubscribeStorage) {
       this.unsubscribeStorage();
       this.unsubscribeStorage = null;
