@@ -71,7 +71,7 @@ test('Obsidian plugin bridge persists highlights, renders TeX comments, and expo
     }
     async loadData() { return this._savedData; }
     async saveData(d) { this._savedData = JSON.parse(JSON.stringify(d)); }
-    registerView() {}
+    registerView(type, factory) { this.makeView = factory; }
     registerExtensions(exts, type) { for (const e of exts) this._exts.set(e, type); }
     registerEvent() {}
     addCommand(cmd) { this._commands.push(cmd); }
@@ -136,6 +136,37 @@ test('Obsidian plugin bridge persists highlights, renders TeX comments, and expo
     assert.equal(plugin._exts.get('html'), 'pagetint-html-view');
     assert.equal(plugin._commands.length, 3);
     assert.equal(plugin._commands.some(c => c.id.startsWith('pagetint')), false, 'Command IDs must not prefix plugin ID');
+
+    // Realms differ even when the iframe is same-origin.
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const opened = [];
+    const view = plugin.makeView({ app: mockApp, openFile: f => opened.push(f.path) });
+    view.iframeEl = frame;
+    view.file = new MockTFile('notes/index.html');
+    const target = new MockTFile('notes/章节.html');
+    createdFiles.set(target.path, target);
+    const mount = html => {
+      frame.contentWindow.__VAULT_PAGETINT_LOADED__ = true;
+      frame.contentDocument.body.innerHTML = html;
+      frame.contentWindow.Element.prototype.scrollIntoView = function () { this.scrolled = true; };
+      view.handleIframeLoad();
+      return frame.contentDocument;
+    };
+    const index = mount('<a href="#here"><b>jump</b></a><p id="here"></p><a href="./%E7%AB%A0%E8%8A%82.html#note03">next</a>');
+    index.querySelector('b').click();
+    assert.ok(index.querySelector('p').scrolled);
+    index.links[1].click();
+    assert.deepEqual(opened, [target.path]);
+    frame.remove();
+    document.body.appendChild(frame);
+    view.file = target;
+    const chapter = mount('<details id="note03"><summary>note</summary></details>');
+    assert.ok(chapter.querySelector('details').open);
+    assert.ok(chapter.querySelector('details').scrolled);
+    assert.equal(frame.contentWindow.location.hash, '#note03');
+    frame.remove();
+    createdFiles.delete(target.path);
 
     // Load generated runtime into a simulated same-origin iframe
     const generatedRuntimeTs = fs.readFileSync(path.join(rootDir, 'src/generated-runtime.ts'), 'utf8');

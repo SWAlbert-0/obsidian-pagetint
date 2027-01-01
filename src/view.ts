@@ -54,6 +54,7 @@ export class PageTintHtmlView extends FileView {
   private unsubscribeStorage: (() => void) | null = null;
   private readonly blobUrls = new Set<string>();
   private loadSeq = 0;
+  private pendingAnchor?: { file: TFile; hash: string };
 
   constructor(leaf: WorkspaceLeaf, plugin: PageTintPlugin) {
     super(leaf);
@@ -121,6 +122,7 @@ export class PageTintHtmlView extends FileView {
 
   private async loadHtmlFile(file: TFile): Promise<void> {
     if (!this.iframeEl) return;
+    if (this.pendingAnchor?.file !== file) this.pendingAnchor = undefined;
     const seq = ++this.loadSeq;
     this.revokeBlobUrls();
     if (this.pathEl) this.pathEl.setText(file.path);
@@ -158,27 +160,36 @@ export class PageTintHtmlView extends FileView {
       (doc.head || doc.documentElement).appendChild(script);
     }
 
-    const currentFilePath = this.file.path;
+    const currentFile = this.file;
+    const currentFilePath = currentFile.path;
+    const jump = (hash: string) => {
+      // Keep srcdoc loaded and notify the page's own hashchange listeners.
+      let id = hash.slice(1);
+      try { id = decodeURIComponent(id); } catch { /* Literal percent sign. */ }
+      const anchor = id ? doc.getElementById(id) || doc.getElementsByName(id)[0] : doc.documentElement;
+      for (let node: HTMLElement | null = anchor; node; node = node.parentElement) {
+        if (node.localName === 'details') node.setAttribute('open', '');
+      }
+      win.location.hash = hash;
+      anchor?.scrollIntoView({ block: 'start', behavior: doc.hidden ? 'instant' : 'auto' });
+    };
+    if (this.pendingAnchor?.file === currentFile) {
+      const { hash } = this.pendingAnchor;
+      this.pendingAnchor = undefined;
+      jump(hash);
+    }
+
     doc.addEventListener('click', event => {
-      const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
-      if (!target) return;
+      // Elements in srcdoc belong to the frame's realm, not the host window.
+      if (event.defaultPrevented || !(event.target instanceof doc.defaultView!.Element)) return;
+      const target = event.target.closest('a[href]');
+      if (!target || target.hasAttribute('download')) return;
       const href = (target.getAttribute('href') || '').trim();
       if (!href || href.startsWith('javascript:')) return;
 
       if (href.startsWith('#')) {
-        let rawId = href.slice(1);
-        try {
-          rawId = decodeURIComponent(rawId);
-        } catch {
-          // Keep raw fragment if not valid percent encoding.
-        }
-        const anchorEl = rawId
-          ? doc?.getElementById(rawId) || doc?.querySelector(`[name="${rawId.replace(/"/g, '\\"')}"]`)
-          : doc?.documentElement;
-        if (anchorEl) {
-          event.preventDefault();
-          anchorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
+        event.preventDefault();
+        jump(href);
         return;
       }
 
@@ -209,6 +220,12 @@ export class PageTintHtmlView extends FileView {
         const abstractFile = this.app.vault.getAbstractFileByPath(targetPath);
         if (abstractFile instanceof TFile) {
           event.preventDefault();
+          const hash = href.includes('#') ? href.slice(href.indexOf('#')) : '';
+          if (abstractFile === currentFile) {
+            jump(hash);
+            return;
+          }
+          this.pendingAnchor = hash ? { file: abstractFile, hash } : undefined;
           void this.leaf.openFile(abstractFile);
         }
       }

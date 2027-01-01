@@ -4,6 +4,8 @@ Read, highlight, and annotate local `.html` / `.htm` files with colors, styles, 
 
 > 中文简介：在 Obsidian 内直接阅读并划词高亮、改色、加粗、下划线本地 HTML 笔记，支持撰写带 Markdown 代码块与 KaTeX 公式的批注，数据直接落盘持久化在库内，支持导出带批注的 Markdown 与跨端 JSON 备份。
 
+[Release notes for 0.1.2](docs/releases/0.1.2.md)
+
 ## Features
 
 - **Native local HTML viewer & annotator**: Open any `.html` or `.htm` file in your vault and select text to highlight, bold, underline, recolor, undo, or restore styles.
